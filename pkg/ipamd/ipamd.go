@@ -835,9 +835,21 @@ func (c *IPAMContext) StartNodeIPPoolManager(ctx context.Context) {
 			time.Sleep(sleepDuration)
 			c.updateIPPoolIfRequired(ctx)
 		}
+		c.refreshVpcOwner(ctx)
 		time.Sleep(sleepDuration)
 		c.nodeIPPoolReconcile(ctx, nodeIPPoolReconcileInterval)
 	}
+}
+
+// refreshVpcOwner gives the insight registry the account owning this node's VPC. The account
+// comes from EC2 and cannot be fetched while serving a scrape, so it is cached here instead.
+// EC2 is asked only while a recorded subnet is held back for want of it.
+func (c *IPAMContext) refreshVpcOwner(ctx context.Context) {
+	if !c.eksInsights.NeedsVpcOwner() {
+		return
+	}
+	c.awsClient.LearnVpcOwner(ctx)
+	c.eksInsights.SetVpcOwner(c.awsClient.VpcOwnerID())
 }
 
 func (c *IPAMContext) updateIPPoolIfRequired(ctx context.Context) {

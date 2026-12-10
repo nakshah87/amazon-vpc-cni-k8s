@@ -33,6 +33,9 @@ const (
 	subnetA = "subnet-0aaa000000000001"
 	subnetB = "subnet-0bbb000000000002"
 	subnetC = "subnet-0ccc000000000003"
+	// testAccount owns every subnet in these tests, as the node's own account does on a cluster
+	// that is not in a shared VPC.
+	testAccount = "123456789012"
 )
 
 // testClock is a hand-wound clock, so a test can serve a 60 second hold-down without
@@ -42,10 +45,12 @@ type testClock struct{ t time.Time }
 func (c *testClock) now() time.Time          { return c.t }
 func (c *testClock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
-// withInsights gives ctx its own registry and refusal record on a hand-wound clock.
+// withInsights gives ctx its own registry and refusal record on a hand-wound clock. The owning
+// account is set, because nothing publishes until it is known.
 func withInsights(ctx *IPAMContext) *testClock {
 	clk := &testClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
 	ctx.eksInsights = eksinsight.NewRegistry(20, clk.now)
+	ctx.eksInsights.SetVpcOwner(testAccount)
 	ctx.eksRefusals = eksinsight.NewRefusals(clk.now)
 	return clk
 }

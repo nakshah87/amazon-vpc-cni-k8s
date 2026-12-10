@@ -29,6 +29,9 @@ import (
 const (
 	subnetA = "subnet-0abcc2fe41543d2ea"
 	subnetB = "subnet-0bbbc2fe41543d2eb"
+	// testAccount owns every subnet in these tests, as the node's own account does on a cluster
+	// that is not in a shared VPC.
+	testAccount = "123456789012"
 	// cooldown is the product default, so the hold-down is 60s and the window 30s.
 	cooldown = 30 * time.Second
 )
@@ -45,7 +48,15 @@ func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newTestRegistry() (*Registry, *fakeClock) {
 	clk := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
-	return NewRegistry(DefaultMaxSubnets, clk.now), clk
+	return newCappedRegistry(DefaultMaxSubnets, clk), clk
+}
+
+// newCappedRegistry returns a registry that already knows the owning account. Every test about
+// something other than the owner needs it set, because nothing publishes without it.
+func newCappedRegistry(maxSubnets int, clk *fakeClock) *Registry {
+	r := NewRegistry(maxSubnets, clk.now)
+	r.SetVpcOwner(testAccount)
+	return r
 }
 
 // record notes one failed pod ADD naming the given subnets.
@@ -142,7 +153,7 @@ func TestExpositionMatchesTheContract(t *testing.T) {
 	expected := `
 # HELP eks_insight Active problem reported by this component. Present while active.
 # TYPE eks_insight gauge
-eks_insight{reason="InsufficientSubnetAddressCapacity",resource_subnet_id="subnet-0abcc2fe41543d2ea",type="PodIPAllocationFailed"} 1
+eks_insight{reason="InsufficientSubnetAddressCapacity",resource_subnet_id="subnet-0abcc2fe41543d2ea",resource_subnet_owner_id="123456789012",type="PodIPAllocationFailed"} 1
 `
 	require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(expected), MetricName))
 }
