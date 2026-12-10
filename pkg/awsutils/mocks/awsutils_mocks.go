@@ -597,6 +597,18 @@ func (mr *MockAPIsMockRecorder) IsUnmanagedNIC(arg0 interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsUnmanagedNIC", reflect.TypeOf((*MockAPIs)(nil).IsUnmanagedNIC), arg0)
 }
 
+// LearnVpcOwner mocks base method.
+func (m *MockAPIs) LearnVpcOwner(arg0 context.Context) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "LearnVpcOwner", arg0)
+}
+
+// LearnVpcOwner indicates an expected call of LearnVpcOwner.
+func (mr *MockAPIsMockRecorder) LearnVpcOwner(arg0 interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LearnVpcOwner", reflect.TypeOf((*MockAPIs)(nil).LearnVpcOwner), arg0)
+}
+
 // RefreshSGIDs mocks base method.
 func (m *MockAPIs) RefreshSGIDs(arg0 context.Context, arg1 string, arg2 *datastore.DataStoreAccess) error {
 	m.ctrl.T.Helper()
@@ -659,6 +671,20 @@ func (m *MockAPIs) TagENI(arg0 context.Context, arg1 string, arg2 map[string]str
 func (mr *MockAPIsMockRecorder) TagENI(arg0, arg1, arg2 interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TagENI", reflect.TypeOf((*MockAPIs)(nil).TagENI), arg0, arg1, arg2)
+}
+
+// VpcOwnerID mocks base method.
+func (m *MockAPIs) VpcOwnerID() string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "VpcOwnerID")
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// VpcOwnerID indicates an expected call of VpcOwnerID.
+func (mr *MockAPIsMockRecorder) VpcOwnerID() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VpcOwnerID", reflect.TypeOf((*MockAPIs)(nil).VpcOwnerID))
 }
 
 // WaitForENIAndIPsAttached mocks base method.

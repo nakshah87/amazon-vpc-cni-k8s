@@ -37,6 +37,9 @@ func TestEksInsightIsServedOnTheMetricsEndpoint(t *testing.T) {
 	// serves is the object a caller records into.
 	clk := &fakeClock{t: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)}
 	reg := eksinsight.NewRegistry(eksinsight.DefaultMaxSubnets, 125*time.Second, clk.now)
+	// Nothing publishes until the owning account is known, as it is on a running node once
+	// ipamd has reached EC2.
+	reg.SetVpcOwner("123456789012")
 	RegisterEksInsight(reg)
 	t.Cleanup(func() { prometheus.Unregister(reg) })
 
@@ -62,7 +65,7 @@ func TestEksInsightIsServedOnTheMetricsEndpoint(t *testing.T) {
 	}
 
 	out := body()
-	assert.Contains(t, out, `eks_insight{reason="InsufficientSubnetAddressCapacity",resource_subnet_id="subnet-0abcc2fe41543d2ea",type="PodIPAllocationFailed"} 1`)
+	assert.Contains(t, out, `eks_insight{reason="InsufficientSubnetAddressCapacity",resource_subnet_id="subnet-0abcc2fe41543d2ea",resource_subnet_owner_id="123456789012",type="PodIPAllocationFailed"} 1`)
 	assert.Contains(t, out, "# TYPE eks_insight gauge")
 
 	assert.Contains(t, out, `awscni_eks_insight_dropped{reason="cap"} 0`)
