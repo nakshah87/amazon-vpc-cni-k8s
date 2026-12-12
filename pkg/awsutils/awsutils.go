@@ -250,6 +250,12 @@ type APIs interface {
 
 	// IsSubnetExcluded returns if a subnet is excluded for pod IPs based on its tags
 	IsSubnetExcluded(ctx context.Context, subnetID string) (bool, error)
+
+	// VpcOwnerID returns the account owning this node's VPC, or "" if it is not known yet
+	VpcOwnerID() string
+
+	// LearnVpcOwner fetches the account owning this node's VPC unless it is already known
+	LearnVpcOwner(ctx context.Context)
 }
 
 // EC2InstanceMetadataCache caches instance metadata
@@ -286,6 +292,12 @@ type EC2InstanceMetadataCache struct {
 	// refusals records the subnets EC2 refused for lack of addresses, for the eks_insight
 	// metric. A nil recorder records nothing, which is what a cache built without one does.
 	refusals *eksinsight.Refusals
+
+	// vpcOwnerID is the account owning this node's VPC, which also owns every subnet an ENI on
+	// this node can sit in. In a shared VPC that is not this node's own account. Empty until a
+	// DescribeSubnets succeeds.
+	vpcOwnerMu sync.RWMutex
+	vpcOwnerID string
 }
 
 // sagemakerMetadata holds SageMaker HyperPod state. On HyperPod nodes the ENI attach is
@@ -1375,12 +1387,60 @@ func (cache *EC2InstanceMetadataCache) GetVpcSubnets(ctx context.Context) ([]ec2
 		return nil, errors.Wrap(err, "AllocENI: unable to describe subnets")
 	}
 
+	cache.rememberVpcOwner(subnetResult.Subnets)
+
 	// Sort the subnet by available IP address counter (desc order) before determining subnet to use
 	sort.SliceStable(subnetResult.Subnets, func(i, j int) bool {
 		return *subnetResult.Subnets[j].AvailableIpAddressCount < *subnetResult.Subnets[i].AvailableIpAddressCount
 	})
 
 	return subnetResult.Subnets, nil
+}
+
+// rememberVpcOwner stores the account owning this node's VPC, read off the subnets in it. A
+// subnet always belongs to the same account as its VPC, so any one subnet gives the answer. If
+// two subnets name different accounts that is not true here, and nothing is stored.
+func (cache *EC2InstanceMetadataCache) rememberVpcOwner(subnets []ec2types.Subnet) {
+	owner := ""
+	for _, subnet := range subnets {
+		if subnet.OwnerId == nil || *subnet.OwnerId == "" {
+			continue
+		}
+		if owner != "" && owner != *subnet.OwnerId {
+			log.Warnf("subnets in vpc %s report different owners (%s and %s), leaving the owner unset",
+				cache.vpcID, owner, *subnet.OwnerId)
+			return
+		}
+		owner = *subnet.OwnerId
+	}
+	if owner == "" {
+		return
+	}
+	cache.vpcOwnerMu.Lock()
+	defer cache.vpcOwnerMu.Unlock()
+	if cache.vpcOwnerID == "" {
+		log.Debugf("vpc %s is owned by account %s", cache.vpcID, owner)
+	}
+	cache.vpcOwnerID = owner
+}
+
+// VpcOwnerID returns the account owning this node's VPC, or "" when no DescribeSubnets has
+// succeeded yet. Makes no network call.
+func (cache *EC2InstanceMetadataCache) VpcOwnerID() string {
+	cache.vpcOwnerMu.RLock()
+	defer cache.vpcOwnerMu.RUnlock()
+	return cache.vpcOwnerID
+}
+
+// LearnVpcOwner fetches the account owning this node's VPC unless it is already known. A failure
+// is not remembered, so the next call retries.
+func (cache *EC2InstanceMetadataCache) LearnVpcOwner(ctx context.Context) {
+	if cache.VpcOwnerID() != "" {
+		return
+	}
+	if _, err := cache.GetVpcSubnets(ctx); err != nil {
+		log.Warnf("owner of vpc %s stays unknown: %v", cache.vpcID, err)
+	}
 }
 
 // isSubnetValidForENICreation checks if subnet should be used for ENI/IP allocation
