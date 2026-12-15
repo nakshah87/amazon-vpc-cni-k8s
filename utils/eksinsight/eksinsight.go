@@ -15,8 +15,8 @@
 // metrics endpoint. A subnet that cannot supply a pod address is reported as a failure, and one
 // EC2 refused while pods were still being served as a warning:
 //
-//	eks_insight{type="PodIPAllocationFailed",reason="InsufficientSubnetAddressCapacity",resource_subnet_id="subnet-0abc..."} 1
-//	eks_insight{type="PodIPAllocationAtRisk",reason="SubnetAddressRequestRefused",resource_subnet_id="subnet-0abc..."} 1
+//	eks_insight{type="PodIPAllocationFailed",reason="InsufficientSubnetAddressCapacity",resource_subnet_id="subnet-0abc...",resource_subnet_owner_id="123456789012"} 1
+//	eks_insight{type="PodIPAllocationAtRisk",reason="SubnetAddressRequestRefused",resource_subnet_id="subnet-0abc...",resource_subnet_owner_id="123456789012"} 1
 //
 // A series is present while the problem is active and absent once it clears. One subnet is
 // reported under one type at a time: while its pods are failing it is the failure, and its
@@ -39,6 +39,9 @@ const (
 	labelType     = "type"
 	labelReason   = "reason"
 	labelSubnetID = "resource_subnet_id"
+	// labelSubnetOwner names the account that owns the subnet. In a shared VPC that is not the
+	// account the node runs in, and it is the account that can enlarge the subnet.
+	labelSubnetOwner = "resource_subnet_owner_id"
 )
 
 // The type and reason label values. All are part of the public contract, so renaming any of
@@ -95,6 +98,7 @@ const (
 const (
 	dropReasonCap           = "cap"
 	dropReasonInvalidSubnet = "invalid_subnet"
+	dropReasonUnknownOwner  = "unknown_subnet_owner"
 
 	// droppedMetricName reports what this registry is not publishing, by reason.
 	droppedMetricName = "awscni_eks_insight_dropped"
@@ -107,7 +111,7 @@ var (
 	insightDesc = prometheus.NewDesc(
 		MetricName,
 		"Active problem reported by this component. Present while active.",
-		[]string{labelType, labelReason, labelSubnetID},
+		[]string{labelType, labelReason, labelSubnetID, labelSubnetOwner},
 		nil,
 	)
 
@@ -151,6 +155,10 @@ type Registry struct {
 
 	// Label values that failed validation, counted in the dropped gauge.
 	invalid map[string]time.Time
+
+	// vpcOwner is the account owning every subnet this node draws pod addresses from. Empty
+	// until ipamd learns it from EC2, and nothing is published while it is empty.
+	vpcOwner string
 }
 
 // NewRegistry returns a Registry capped at maxSubnets, reading the clock through now. A nil
@@ -238,6 +246,27 @@ func (r *Registry) RecordCapacityLowIf(err error, subnetID string) {
 	r.RecordCapacityLow([]string{subnetID})
 }
 
+// SetVpcOwner records the account owning this node's VPC. Safe to call repeatedly.
+func (r *Registry) SetVpcOwner(ownerID string) {
+	if r == nil || ownerID == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.vpcOwner = ownerID
+}
+
+// NeedsVpcOwner reports whether a subnet is recorded but held back for want of the owning
+// account, meaning it is worth asking EC2 for it.
+func (r *Registry) NeedsVpcOwner() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.vpcOwner == "" && (len(r.errorSubnets) > 0 || len(r.warningSubnets) > 0)
+}
+
 // note records kept into states and invalid into r.invalid, refreshing last-seen times.
 // Callers hold the lock.
 func (r *Registry) note(states map[string]subnetState, kept, invalid []string, window time.Duration) {
@@ -313,6 +342,14 @@ func (r *Registry) snapshot() []prometheus.Metric {
 		}
 	}
 
+	// Every series carries the owning account, so nothing publishes until it is known. Only that
+	// account can add addresses to the subnet, and in a shared VPC it is not this node's own.
+	unknownOwner := 0
+	if r.vpcOwner == "" {
+		unknownOwner = len(publishable) + len(warnings)
+		publishable, warnings = nil, nil
+	}
+
 	// Failures take the cap first: a subnet failing pods matters more than one that has only
 	// refused ipamd.
 	withheld := 0
@@ -331,19 +368,21 @@ func (r *Registry) snapshot() []prometheus.Metric {
 			float64(len(r.invalid)), dropReasonInvalidSubnet),
 		prometheus.MustNewConstMetric(droppedDesc, prometheus.GaugeValue,
 			float64(withheld), dropReasonCap),
+		prometheus.MustNewConstMetric(droppedDesc, prometheus.GaugeValue,
+			float64(unknownOwner), dropReasonUnknownOwner),
 	}
 
 	metrics := make([]prometheus.Metric, 0, len(publishable)+len(warnings)+len(drops))
 	for _, subnet := range publishable {
 		metrics = append(metrics, prometheus.MustNewConstMetric(
 			insightDesc, prometheus.GaugeValue, 1,
-			TypePodIPAllocationFailed, ReasonInsufficientSubnetAddressCapacity, subnet,
+			TypePodIPAllocationFailed, ReasonInsufficientSubnetAddressCapacity, subnet, r.vpcOwner,
 		))
 	}
 	for _, subnet := range warnings {
 		metrics = append(metrics, prometheus.MustNewConstMetric(
 			insightDesc, prometheus.GaugeValue, 1,
-			TypePodIPAllocationAtRisk, ReasonSubnetAddressRequestRefused, subnet,
+			TypePodIPAllocationAtRisk, ReasonSubnetAddressRequestRefused, subnet, r.vpcOwner,
 		))
 	}
 	return append(metrics, drops...)

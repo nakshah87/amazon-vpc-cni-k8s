@@ -380,7 +380,7 @@ func TestRecordCapacityLowIfIgnoresAnEmptySubnetID(t *testing.T) {
 // refused ipamd.
 func TestFailuresFillTheCapBeforeWarnings(t *testing.T) {
 	clk := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
-	r := NewRegistry(2, testRefusalGap, clk.now)
+	r := newCappedRegistry(2, clk)
 
 	errSubnets := []string{subnetA, subnetB, subnetC}
 	warnSubnets := []string{"subnet-0ddd00000000000d1", "subnet-0eee00000000000e2"}
@@ -397,7 +397,7 @@ func TestFailuresFillTheCapBeforeWarnings(t *testing.T) {
 
 func TestWarningsTakeTheCapSlotsFailuresLeave(t *testing.T) {
 	clk := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
-	r := NewRegistry(3, testRefusalGap, clk.now)
+	r := newCappedRegistry(3, clk)
 
 	for elapsed := time.Duration(0); elapsed <= holdDown; elapsed += 10 * time.Second {
 		r.Record([]string{subnetA}, holdDown)
@@ -414,7 +414,7 @@ func TestWarningsTakeTheCapSlotsFailuresLeave(t *testing.T) {
 // taken goes to another subnet rather than being spent on a warning that is then dropped.
 func TestADedupedWarningDoesNotConsumeACapSlot(t *testing.T) {
 	clk := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
-	r := NewRegistry(2, testRefusalGap, clk.now)
+	r := newCappedRegistry(2, clk)
 
 	for elapsed := time.Duration(0); elapsed <= holdDown; elapsed += 10 * time.Second {
 		r.Record([]string{subnetA}, holdDown)
@@ -432,7 +432,7 @@ func TestADedupedWarningDoesNotConsumeACapSlot(t *testing.T) {
 
 func TestWarningsAreSortedBeforeTheCapIsApplied(t *testing.T) {
 	clk := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
-	r := NewRegistry(1, testRefusalGap, clk.now)
+	r := newCappedRegistry(1, clk)
 
 	for elapsed := time.Duration(0); elapsed <= holdDown; elapsed += 10 * time.Second {
 		r.RecordCapacityLow([]string{subnetC, subnetA, subnetB})
@@ -465,7 +465,7 @@ func TestTheWarningExpositionMatchesTheContract(t *testing.T) {
 	expected := `
 # HELP eks_insight Active problem reported by this component. Present while active.
 # TYPE eks_insight gauge
-eks_insight{reason="SubnetAddressRequestRefused",resource_subnet_id="subnet-0abcc2fe41543d2ea",type="PodIPAllocationAtRisk"} 1
+eks_insight{reason="SubnetAddressRequestRefused",resource_subnet_id="subnet-0abcc2fe41543d2ea",resource_subnet_owner_id="123456789012",type="PodIPAllocationAtRisk"} 1
 `
 	require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(expected), MetricName))
 }
@@ -547,7 +547,7 @@ func TestTheInvalidWindowOutlastsTheFailuresWindow(t *testing.T) {
 // serve the whole endpoint a 500.
 func TestANegativeCapIsClampedRatherThanPanicking(t *testing.T) {
 	clk := &fakeClock{t: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)}
-	r := NewRegistry(-1, testRefusalGap, clk.now)
+	r := newCappedRegistry(-1, clk)
 
 	assert.NotPanics(t, func() {
 		keepFailing(r, clk, holdDown, subnetA, subnetB)
